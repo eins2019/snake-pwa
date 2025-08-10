@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Snake — Web</title>
+<title>Snake — PWA</title>
+<meta name="theme-color" content="#0f1222">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
   :root{
     --bg:#0f1222; --panel:#171b33; --ink:#e8ebff; --muted:#9aa3c7;
-    --accent:#6de36b; --accent-2:#4cc0ff; --danger:#ff5b7c;
-    --grid:#20264a;
+    --accent:#6de36b; --accent-2:#4cc0ff; --danger:#ff5b7c; --grid:#20264a;
   }
   html,body{height:100%;margin:0;background:linear-gradient(180deg,#0e1120 0%,#0a0d1a 100%);color:var(--ink);font-family:ui-sans-serif,system-ui,Segoe UI,Arial;}
   .wrap{max-width:920px;margin:0 auto;padding:16px;display:grid;gap:12px}
@@ -19,7 +21,7 @@
   .stat{font-variant-numeric:tabular-nums}
   .stat b{font-size:18px;margin-left:6px}
   .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-  select,button,input[type=checkbox]{background:#12162c;color:var(--ink);border:1px solid #27305f;border-radius:10px;padding:8px 10px;font-size:14px}
+  select,button{background:#12162c;color:var(--ink);border:1px solid #27305f;border-radius:10px;padding:8px 10px;font-size:14px}
   button{cursor:pointer}
   button.primary{background:var(--accent-2);border-color:#2a7db6;color:#031321;font-weight:700}
   canvas{width:100%;height:auto;background:
@@ -32,17 +34,13 @@
   .pad-row{display:flex;gap:10px;justify-content:center}
   .pad-btn{width:64px;height:64px;border-radius:14px;background:#12162c;border:1px solid #27305f;display:grid;place-items:center;font-weight:900;font-size:18px}
   .pad-btn:active{transform:translateY(1px);filter:brightness(1.1)}
-  @media (max-width:720px){
-    .mobile-pad{display:grid}
-    .stats{gap:10px}
-    .panel{flex-wrap:wrap}
-  }
+  @media (max-width:720px){ .mobile-pad{display:grid} .stats{gap:10px} .panel{flex-wrap:wrap} }
 </style>
 </head>
 <body>
   <div class="wrap">
     <header>
-      <h1>🐍 Snake</h1>
+      <h1>🐍 Snake (PWA / Wrap 固定)</h1>
       <div class="panel stats" role="status" aria-live="polite">
         <div class="stat">スコア<b id="score">0</b></div>
         <div class="stat">ハイスコア<b id="best">0</b></div>
@@ -67,13 +65,10 @@
           <option value="31">特大</option>
         </select>
       </label>
-      <label title="壁を通り抜けて反対側にワープ">ラップ
-        <input type="checkbox" id="wrap">
-      </label>
       <button id="btnStart" class="primary">▶︎ スタート</button>
       <button id="btnPause">一時停止(スペース)</button>
       <button id="btnReset">リセット(R)</button>
-      <span class="notice">矢印/WASDで操作・🍎=+1</span>
+      <span class="notice">矢印/WASD・🍎=+1・壁はワープ</span>
     </div>
 
     <canvas id="game" width="640" height="640" aria-label="スネークゲーム" role="img"></canvas>
@@ -87,11 +82,18 @@
       <div class="pad-row"><button class="pad-btn" data-dir="down">▼</button></div>
     </div>
 
-    <p class="notice">ショートカット：Space=一時停止 / R=リセット / 1..4=スピード変更</p>
+    <p class="notice">PWA対応：一度開けばオフラインでも遊べます。ホーム画面に追加で全画面起動。</p>
   </div>
 
 <script>
 (()=> {
+  // SW登録（対応ブラウザのみ）
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(console.error);
+    });
+  }
+
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
   const scoreEl = document.getElementById('score');
@@ -102,12 +104,10 @@
   const btnReset= document.getElementById('btnReset');
   const speedSel= document.getElementById('speed');
   const sizeSel = document.getElementById('size');
-  const wrapChk = document.getElementById('wrap');
   const padBtns = document.querySelectorAll('.pad-btn');
 
   const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
   function fitCanvas(){
-    // keep internal pixels sharp for DPR
     const cssSize = Math.min(720, Math.min(window.innerWidth-32, window.innerHeight-220));
     const px = Math.max(320, Math.floor(cssSize))*DPR;
     canvas.width = px; canvas.height = px;
@@ -121,18 +121,16 @@
   bestEl.textContent = store.best;
 
   // Game state
-  let gridN = Number(sizeSel.value);         // cells per side
-  let cell  = canvas.width / gridN;          // pixels per cell (auto with DPR)
-  let speed = Number(speedSel.value);        // steps per second
-  let wrap = wrapChk.checked;
-
+  let gridN = Number(sizeSel.value);
+  let cell  = canvas.width / gridN;
+  let speed = Number(speedSel.value);
+  const wrap = true; // ← ラップ（壁ワープ）固定
   let snake, dir, nextDir, food, score, level, alive, paused, acc, stepMs, lastTs;
 
   function init(){
     gridN = Number(sizeSel.value);
     cell  = canvas.width / gridN;
     speed = Number(speedSel.value);
-    wrap  = wrapChk.checked;
     stepMs = 1000 / speed;
     level = Math.max(1, Math.floor((speed-6)/2));
     levelEl.textContent = level;
@@ -150,19 +148,16 @@
     while(true){
       const x = Math.floor(Math.random()*gridN);
       const y = Math.floor(Math.random()*gridN);
-      if(!snake.some(s=>s.x===x && s.y===y)){
-        food = {x,y}; return;
-      }
+      if(!snake.some(s=>s.x===x && s.y===y)){ food = {x,y}; return; }
     }
   }
 
   function setDir(nx,ny){
-    // no reverse into itself
     if (snake.length>1 && nx===-dir.x && ny===-dir.y) return;
     nextDir = {x:nx,y:ny};
   }
 
-  // Input: keyboard
+  // Keyboard
   addEventListener('keydown', (e)=>{
     const k = e.key.toLowerCase();
     if(['arrowup','w'].includes(k)) setDir(0,-1);
@@ -174,8 +169,8 @@
     else if(['1','2','3','4'].includes(k)){ speedSel.selectedIndex = Number(k)-1; applySettings(); }
   });
 
-  // Input: on-screen pad
-  padBtns.forEach(b=> b.addEventListener('click', ()=>{
+  // On-screen pad
+  document.querySelectorAll('.pad-btn').forEach(b=> b.addEventListener('click', ()=>{
     const d = b.dataset.dir;
     if(d==='up') setDir(0,-1);
     if(d==='down') setDir(0,1);
@@ -183,10 +178,10 @@
     if(d==='right') setDir(1,0);
   }));
 
-  // Swipe input (mobile)
+  // Swipe
   let touchStart=null;
   canvas.addEventListener('touchstart', (e)=>{
-    const t = e.changedTouches[0]; touchStart = {x:t.clientX, y:t.clientY, t:Date.now()};
+    const t = e.changedTouches[0]; touchStart = {x:t.clientX, y:t.clientY};
   }, {passive:true});
   canvas.addEventListener('touchend', (e)=>{
     if(!touchStart) return;
@@ -194,8 +189,9 @@
     const dx = t.clientX - touchStart.x;
     const dy = t.clientY - touchStart.y;
     const adx = Math.abs(dx), ady = Math.abs(dy);
-    if(Math.max(adx,ady) < 24) return;
-    if(adx>ady) setDir(Math.sign(dx),0); else setDir(0,Math.sign(dy));
+    if(Math.max(adx,ady) >= 24){
+      if(adx>ady) setDir(Math.sign(dx),0); else setDir(0,Math.sign(dy));
+    }
     touchStart=null;
   }, {passive:true});
 
@@ -204,12 +200,10 @@
   btnPause.onclick = ()=> togglePause();
   btnReset.onclick = ()=> init();
   speedSel.onchange = applySettings;
-  sizeSel.onchange  = ()=> { init(); };
-  wrapChk.onchange  = applySettings;
+  sizeSel.onchange  = ()=> init();
 
   function applySettings(){
     speed = Number(speedSel.value);
-    wrap  = wrapChk.checked;
     stepMs = 1000 / speed;
     level = Math.max(1, Math.floor((speed-6)/2));
     levelEl.textContent = level;
@@ -227,18 +221,13 @@
 
     let head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
 
-    if(wrap){
-      if(head.x<0) head.x = gridN-1;
-      if(head.x>=gridN) head.x = 0;
-      if(head.y<0) head.y = gridN-1;
-      if(head.y>=gridN) head.y = 0;
-    }else{
-      if(head.x<0 || head.x>=gridN || head.y<0 || head.y>=gridN){
-        return gameOver();
-      }
-    }
+    // ラップ固定
+    if(head.x<0) head.x = gridN-1;
+    if(head.x>=gridN) head.x = 0;
+    if(head.y<0) head.y = gridN-1;
+    if(head.y>=gridN) head.y = 0;
 
-    // self collision
+    // 自己衝突
     if(snake.some(s=> s.x===head.x && s.y===head.y)){
       return gameOver();
     }
@@ -248,7 +237,6 @@
     if(head.x===food.x && head.y===food.y){
       score++; scoreEl.textContent = score;
       if(score > store.best){ store.best = score; bestEl.textContent = score; }
-      // Slightly increase speed every few points
       if(score && score%5===0){ speed += 0.5; stepMs = 1000 / speed; }
       placeFood();
     }else{
@@ -259,25 +247,20 @@
   function gameOver(){
     alive = false;
     draw(true);
-    const msg = 'ゲームオーバー - Rで再スタート';
-    banner(msg, true);
+    banner('ゲームオーバー - Rで再スタート', true);
   }
 
-  function draw(clearOnly=false){
-    // background
+  function draw(){
     ctx.clearRect(0,0,canvas.width,canvas.height);
 
     // food
     if(food){
       const r = cell*0.42;
       const cx = (food.x+0.5)*cell, cy = (food.y+0.5)*cell;
-      // glow
       ctx.beginPath(); ctx.arc(cx,cy,r*1.1,0,Math.PI*2);
       ctx.fillStyle = 'rgba(255,80,120,0.18)'; ctx.fill();
-      // fruit
       ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2);
       ctx.fillStyle = '#ff6fa0'; ctx.fill();
-      // leaf
       ctx.beginPath(); ctx.ellipse(cx+r*0.3, cy-r*0.9, r*0.35, r*0.18, -0.6, 0, Math.PI*2);
       ctx.fillStyle = '#7aff84'; ctx.fill();
     }
@@ -289,11 +272,8 @@
         const x = s.x*cell, y = s.y*cell;
         const isHead = (i===0);
         const grad = ctx.createLinearGradient(x,y,x+cell,y+cell);
-        if(isHead){
-          grad.addColorStop(0,'#7aff84'); grad.addColorStop(1,'#36d86a');
-        }else{
-          grad.addColorStop(0,'#54d6ff'); grad.addColorStop(1,'#2999ff');
-        }
+        if(isHead){ grad.addColorStop(0,'#7aff84'); grad.addColorStop(1,'#36d86a'); }
+        else{ grad.addColorStop(0,'#54d6ff'); grad.addColorStop(1,'#2999ff'); }
         ctx.fillStyle = grad;
         const pad = cell*0.12*(isHead?0.5:1);
         roundRect(ctx, x+pad, y+pad, cell-pad*2, cell-pad*2, cell*0.2);
@@ -325,24 +305,20 @@
   }
 
   function loop(ts){
-    const dt = ts - lastTs; lastTs = ts;
+    const dt = ts - (window.__lastTs||ts); window.__lastTs = ts;
     if(alive && !paused){
-      acc += dt;
-      while(acc >= stepMs){
-        acc -= stepMs;
-        tick();
-      }
+      window.__acc = (window.__acc||0) + dt;
+      while(window.__acc >= stepMs){ window.__acc -= stepMs; tick(); }
       draw();
     }
     requestAnimationFrame(loop);
   }
 
-  // start idle
   init(); requestAnimationFrame(loop);
 
-  // friendly hints on first visit
+  // 初回ヒント
   if(!sessionStorage.getItem('snake.hint')){
-    setTimeout(()=> banner('▶︎ スタートを押すか、矢印/WASDで開始！'), 400);
+    setTimeout(()=> banner('▶︎ スタート or 矢印/WASD で開始！'), 400);
     setTimeout(()=> draw(true), 2200);
     sessionStorage.setItem('snake.hint','1');
   }
